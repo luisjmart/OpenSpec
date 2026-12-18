@@ -1,0 +1,347 @@
+name: spec-test-driven
+version: 1
+description: Spec-Test-first workflow - proposal → specs → design → tests → tasks (red/green/refactor)
+artifacts:
+  - id: proposal
+    generates: proposal.md
+    description: Initial proposal document outlining the change
+    template: proposal.md
+    instruction: |
+      Create the proposal document that establishes WHY this change is needed.
+
+      Sections:
+      - **Why**: 1-2 sentences on the problem or opportunity. What problem does this solve? Why now?
+      - **What Changes**: Bullet list of changes. Be specific about new capabilities, modifications, or removals. Mark breaking changes with **BREAKING**.
+      - **Capabilities**: Identify which specs will be created or modified:
+        - **New Capabilities**: List capabilities being introduced. Each becomes a new `specs/<name>/spec.md`. Use kebab-case names (e.g., `user-auth`, `data-export`).
+        - **Modified Capabilities**: List existing capabilities whose REQUIREMENTS are changing. Only include if spec-level behavior changes (not just implementation details). Each needs a delta spec file. Check `openspec/specs/` for existing spec names. Leave empty if no requirement changes.
+      - **Impact**: Affected code, APIs, dependencies, or systems.
+
+      IMPORTANT: The Capabilities section is critical. It creates the contract between
+      proposal and specs phases. Research existing specs before filling this in.
+      Each capability listed here will need a corresponding spec file.
+
+      Every change must either declare at least one capability (new or
+      modified) or explicitly opt out of specs: `openspec validate` rejects a
+      change with zero deltas unless the change's `.openspec.yaml` sets
+      `skip_specs: true`. Use `skip_specs: true` only when no spec-level
+      behavior changes (pure refactor, tooling, docs) - specs describe
+      behavior, so if behavior does not change, no spec should change either.
+      Do not invent a requirement just to satisfy validation.
+
+      Keep it concise (1-2 pages). Focus on the "why" not the "how" -
+      implementation details belong in design.md.
+
+      This is the foundation - specs, design, tests, and tasks all build on this.
+    requires: []
+
+  - id: specs
+    generates: "specs/**/*.md"
+    description: Detailed specifications for the change
+    template: spec.md
+    instruction: |
+      Create specification files that define WHAT the system should do.
+
+      A spec is a behavior contract, not an implementation plan.
+
+      Good spec content:
+      - Observable behavior users or downstream systems rely on
+      - Inputs, outputs, and error conditions
+      - External constraints (security, privacy, reliability, compatibility)
+      - Scenarios that can be tested or explicitly validated
+
+      Avoid in specs:
+      - Internal class/function names
+      - Library or framework choices
+      - Step-by-step implementation details
+      - Detailed execution plans (those belong in design.md or tasks.md)
+
+      Quick test: if the implementation can change without changing externally
+      visible behavior, it likely does not belong in the spec.
+
+      Create one spec file per capability listed in the proposal's Capabilities section.
+      - New capabilities: use the exact kebab-case name from the proposal (specs/<capability>/spec.md).
+      - Modified capabilities: use the existing spec folder name from openspec/specs/<capability>/ when creating the delta spec at specs/<capability>/spec.md.
+
+      There must be at least one spec file unless the change's `.openspec.yaml`
+      sets `skip_specs: true` (no spec-level behavior change) - `openspec validate`
+      rejects a zero-delta change without that marker. If the proposal lists no
+      capabilities and `skip_specs` is not set, revisit the proposal first.
+
+      Delta operations (use ## headers):
+      - **ADDED Requirements**: New capabilities
+      - **MODIFIED Requirements**: Changed behavior - MUST include full updated content
+      - **REMOVED Requirements**: Deprecated features - MUST include **Reason** and **Migration**
+      - **RENAMED Requirements**: Name changes only - use FROM:/TO: format
+
+      Format requirements:
+      - Each requirement: `### Requirement: <name>` followed by description
+      - Use SHALL/MUST for normative requirements (avoid should/may)
+      - Each scenario: `#### Scenario: <name>` with WHEN/THEN format
+      - **CRITICAL**: Scenarios MUST use exactly 4 hashtags (`####`). Using 3 hashtags or bullets will fail silently.
+      - Every requirement MUST have at least one scenario.
+
+      New capabilities only: start the delta spec with a `## Purpose` section -
+      one or two sentences (50+ characters, or `openspec validate --strict`
+      reports it as too brief) describing what the capability is for. Archive
+      copies it into the main spec it creates; without it the new main spec is
+      left with a `TBD ... Update Purpose after archive` placeholder to fill in
+      by hand. Do NOT add `## Purpose` to a delta for an existing capability -
+      that spec already has one and the delta's is ignored. To change an
+      existing capability's Purpose - including a leftover `TBD` placeholder -
+      edit `openspec/specs/<capability>/spec.md` directly.
+
+      MODIFIED requirements workflow:
+      1. Locate the existing requirement in openspec/specs/<capability>/spec.md
+      2. Copy the ENTIRE requirement block (from `### Requirement:` through all scenarios)
+      3. Paste under `## MODIFIED Requirements` and edit to reflect new behavior
+      4. Ensure header text matches exactly (whitespace-insensitive)
+
+      Common pitfall: Using MODIFIED with partial content loses detail at archive time.
+      If adding new concerns without changing existing behavior, use ADDED instead.
+
+      Example (a new capability, so it opens with `## Purpose`):
+      ```
+      ## Purpose
+
+      Lets users take their data out of the product in a portable format.
+
+      ## ADDED Requirements
+
+      ### Requirement: User can export data
+      The system SHALL allow users to export their data in CSV format.
+
+      #### Scenario: Successful export
+      - **WHEN** user clicks "Export" button
+      - **THEN** system downloads a CSV file with all user data
+
+      ## REMOVED Requirements
+
+      ### Requirement: Legacy export
+      **Reason**: Replaced by new export system
+      **Migration**: Use new export endpoint at /api/v2/export
+      ```
+
+      In this workflow every scenario you write becomes a named test case in
+      tests.md. Write scenarios you can actually observe - if you cannot
+      describe how to detect the THEN, the scenario is not yet testable and the
+      test author will have to guess.
+    requires:
+      - proposal
+
+  - id: design
+    generates: design.md
+    description: Technical design document with implementation details
+    template: design.md
+    instruction: |
+      Create the design document that explains HOW to implement the change.
+
+      When to include design.md (create only if any apply):
+      - Cross-cutting change (multiple services/modules) or new architectural pattern
+      - New external dependency or significant data model changes
+      - Security, performance, or migration complexity
+      - Ambiguity that benefits from technical decisions before coding
+
+      Sections:
+      - **Context**: Only the current state and constraints needed to explain the approach. Reference the proposal for motivation instead of restating it (e.g., "See proposal.md - Why").
+      - **Goals / Non-Goals**: What this design achieves and explicitly excludes. Don't restate the proposal's scope - add only design-level boundaries.
+      - **Decisions**: Key technical choices with rationale (why X over Y?). Include alternatives considered for each decision.
+      - **Testability**: The seams that make the specs testable - what is a pure
+        function, what gets injected, what crosses a process or network boundary.
+        Call out anything that would force a test to reach for time, randomness,
+        the filesystem, or the network, and how a test controls it.
+      - **Risks / Trade-offs**: Known limitations, things that could go wrong. Format: [Risk] → Mitigation
+      - **Migration Plan**: Steps to deploy, rollback strategy (if applicable)
+      - **Open Questions**: Unknowns that can safely be answered later without
+        changing the specs, the approach, or the task breakdown. Omit if none.
+
+      Open questions are for genuinely deferrable unknowns, not decisions you
+      skipped. If a question would change the specs, the chosen approach, or
+      the task breakdown, resolve it now - ask the user instead of guessing.
+
+      Focus on architecture and approach, not line-by-line implementation.
+      The proposal covers why and what; design covers how. Reference the
+      proposal for motivation and, once written, the specs for requirements -
+      if a section would only restate them, point to them instead.
+
+      Good design docs explain the "why" behind technical decisions.
+
+      Design for testability, but do not write the tests here - tests.md owns
+      the test plan and it is written next.
+    requires:
+      - proposal
+
+  - id: tests
+    generates: tests.md
+    description: Test plan derived from spec scenarios, written before any implementation
+    template: tests.md
+    instruction: |
+      Create the test plan. This artifact is the contract that implementation
+      must satisfy, and it exists BEFORE any implementation is planned or written.
+
+      **Coverage rule: every `#### Scenario:` in every spec file for this change
+      MUST map to at least one test case here.** Walk the spec files and account
+      for each scenario explicitly. A scenario with no test case is a gap - either
+      add the test or remove the scenario from the spec.
+
+      Sections:
+      - **Test Strategy**: What levels you are testing at and where the boundary
+        between them sits. Name the test runner and the file layout convention
+        for this project. Two or three sentences - not a tutorial.
+      - **Fakes & Control Points**: For each thing a test must control (clock,
+        randomness, filesystem, network, environment), state how. Reference
+        design.md's Testability section rather than re-deriving it.
+      - **Test Cases**: A table mapping each spec scenario to a test case.
+      - **Coverage Check**: Explicit confirmation that every scenario is mapped,
+        plus any scenario you deliberately left to manual verification and why.
+      - **Not Covered**: Behavior intentionally out of test scope, with the reason.
+
+      Test Cases table format - one row per test case:
+
+      | # | Spec scenario | Test name | Level | Asserts |
+      |---|---------------|-----------|-------|---------|
+      | 1 | task-management / ids are never reused | `test_id_not_reused_after_remove` | unit | after removing the highest-id task, the next added task gets a fresh id, not the freed one |
+
+      - **Spec scenario**: `<capability> / <scenario name>`, matching the spec exactly
+      - **Test name**: the actual test function/case name you will write
+      - **Level**: unit, integration, or e2e
+      - **Asserts**: the observable outcome, in one clause. This is the failure
+        message you would want to read. Avoid "works correctly" - say what is true.
+
+      Rules for good test cases here:
+      - Assert observable behavior from the spec, not internal structure. If a
+        test would break during a pure refactor, it is testing the wrong thing.
+      - One behavior per test case. If "Asserts" needs an "and", consider splitting.
+      - Include the error and edge scenarios, not just happy paths. Specs list
+        error conditions - each one is a test case.
+      - Prefer the cheapest level that can actually observe the behavior. Do not
+        reach for e2e when a unit test can see the same outcome.
+
+      Do NOT write test code in this artifact. This is the plan; the test code
+      gets written during apply, one failing test at a time. Naming the test and
+      stating its assertion is enough.
+
+      Do NOT plan implementation here - no module layouts, no function signatures
+      beyond what a test name implies. tasks.md sequences the work next.
+    requires:
+      - specs
+      - design
+
+  - id: tasks
+    generates: tasks.md
+    description: Red/green/refactor implementation checklist driven by the test plan
+    template: tasks.md
+    instruction: |
+      Create the task list that sequences the work as red/green/refactor cycles.
+
+      Before writing tasks, check design.md for Open Questions. If any of them
+      would change what gets built, resolve them with the user first - do not
+      bake an unstated assumption into the task list.
+
+      **IMPORTANT: Follow the template below exactly.** The apply phase parses
+      checkbox format to track progress. Tasks not using `- [ ]` won't be tracked.
+
+      **Group task sections by BEHAVIOR, not by layer.** This is the core rule of
+      this workflow. Layer-shaped groups ("storage layer", "handlers", "CLI
+      wiring", then a "verification" section at the end) force implementation to
+      come first and collapse testing into a trailing chore. Behavior-shaped
+      groups keep each test adjacent to the code it drives.
+
+      ```
+      WRONG (layer-shaped - tests end up last)   RIGHT (behavior-shaped)
+      ## 1. Storage layer                        ## 2. Behavior: ids are never reused
+      ## 2. Command handlers                     ## 3. Behavior: completing a task
+      ## 3. CLI wiring                           ## 4. Behavior: removing a missing id
+      ## 4. Verification   ◀── too late          (each with its own red/green/refactor)
+      ```
+
+      Each behavior group is one cycle, written as three tasks:
+      - `RED:` write the failing test named in tests.md, run it, observe it fail
+      - `GREEN:` the minimal implementation that makes it pass
+      - `REFACTOR:` clean up with the suite green, or record that none was needed
+
+      Guidelines:
+      - Group 1 may be scaffold-only (package layout, test runner config,
+        dependencies). Scaffold tasks have no RED/GREEN/REFACTOR - there is no
+        behavior yet. Keep this group as small as possible.
+      - Every subsequent group is a behavior group with a full cycle.
+      - **Every test case in tests.md MUST appear in exactly one RED task**, cited
+        by its test name. Cross-check the tests.md table before you finish.
+      - Each task MUST be a checkbox: `- [ ] X.Y Task description`
+      - Order behavior groups so earlier ones unblock later ones. Start with the
+        simplest behavior that forces the core shape into existence.
+      - A RED task covering several test cases from the same scenario is fine;
+        splitting one test case across two RED tasks is not.
+
+      Example:
+      ```
+      ## 1. Scaffold
+
+      - [ ] 1.1 Create package layout and test runner configuration
+      - [ ] 1.2 Add a smoke test that the suite runs and collects zero failures
+
+      ## 2. Behavior: exporting produces a CSV file
+
+      - [ ] 2.1 RED: write `test_export_writes_csv` (tests.md #1); run it, confirm it fails
+      - [ ] 2.2 GREEN: minimal export path that makes `test_export_writes_csv` pass
+      - [ ] 2.3 REFACTOR: extract CSV formatting if duplicated; suite stays green
+
+      ## 3. Behavior: exporting with no data
+
+      - [ ] 3.1 RED: write `test_export_empty_dataset` (tests.md #2); run it, confirm it fails
+      - [ ] 3.2 GREEN: handle the empty case
+      - [ ] 3.3 REFACTOR: none expected - note if so
+      ```
+
+      Reference tests.md for what to assert, specs for what needs to be built,
+      and design for how to build it. Each task should be verifiable - you know
+      when it's done.
+    requires:
+      - tests
+
+apply:
+  requires:
+    - tasks
+  tracks: tasks.md
+  instruction: |
+    Read context files, then work through pending tasks strictly in order,
+    marking each complete as you go. Pause if you hit blockers or need
+    clarification.
+
+    This is a test-first workflow. The task prefixes are not labels, they are
+    instructions about what you are allowed to do:
+
+    **RED tasks** - write ONLY the test.
+    1. Write the test named in the task, asserting what tests.md says it asserts.
+    2. Run it. Show the failure output.
+    3. Confirm it fails for the RIGHT reason - a missing behavior, not a typo,
+       import error, or broken fixture. Fix the test if it failed for a wrong
+       reason, then re-run.
+    4. Only then mark the task complete.
+
+    Do NOT write or modify implementation code during a RED task. If making the
+    test compile requires a stub, add the smallest possible stub that still
+    fails the assertion, and say so.
+
+    **If a RED test PASSES on first run, stop.** That means the behavior already
+    exists, the test does not assert what you think, or an earlier GREEN task
+    over-implemented. Report which, and wait - do not quietly move on.
+
+    **GREEN tasks** - the minimal implementation that passes the test.
+    1. Write the least code that makes the red test pass. Resist generalizing
+       beyond what the test demands; later behaviors have their own cycles.
+    2. Run the target test - confirm it passes.
+    3. Run the whole suite - confirm no regressions.
+    4. Mark complete.
+
+    **REFACTOR tasks** - improve structure, change no behavior.
+    1. Make the cleanup. No new behavior, no new tests.
+    2. Run the whole suite - it MUST stay green. If it goes red, the refactor
+       changed behavior: revert it or reconsider.
+    3. If no cleanup is warranted, mark complete and state that explicitly.
+
+    Never write implementation code while the current RED task is unchecked.
+    Never skip ahead to a later behavior group to "batch" implementation work.
+
+    Report the test command and its result for every RED, GREEN, and REFACTOR
+    task. A cycle with no observed test output is not complete.
